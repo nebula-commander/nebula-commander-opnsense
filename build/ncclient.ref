@@ -1,5 +1,7 @@
-# The nebula-commander-service tag whose ncclient/ the released plugin bundles. A release
-# build (a vX.Y.Z tag here) requires it to exist; other CI builds fall back to the service's
-# main branch while it doesn't. Needs the FreeBSD platform layer and route scoping, which
-# no release up to v0.9.2 has.
-v0.9.3
+# The nebula-commander-service ncclient/ the plugin bundles: a service tag, or a full
+# 40-character commit SHA. A release build (a vX.Y.Z tag here) requires it to exist; other
+# CI builds fall back to the service's main branch for a tag that doesn't exist yet.
+#
+# v0.1.0 bundles a commit on service main: the FreeBSD platform layer and route scoping are
+# in no service release yet (v0.9.2 is the latest). Move back to a tag once one has them.
+09109f1084c1bdcdd8789270ae24891080f7eb88

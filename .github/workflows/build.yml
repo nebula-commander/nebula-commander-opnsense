@@ -62,10 +62,13 @@ jobs:
         id: ncclient
         run: |
           ref=$(grep -v '^#' build/ncclient.ref | grep -v '^[[:space:]]*$' | head -1)
-          if git ls-remote --exit-code --tags "https://github.com/$SERVICE_REPO" "refs/tags/$ref" >/dev/null; then
+          if printf '%s' "$ref" | grep -Eq '^[0-9a-f]{40}$'; then
+            # An exact commit; the checkout below fails if the service repo doesn't have it.
+            echo "ref=$ref" >> "$GITHUB_OUTPUT"
+          elif git ls-remote --exit-code --tags "https://github.com/$SERVICE_REPO" "refs/tags/$ref" >/dev/null; then
             echo "ref=$ref" >> "$GITHUB_OUTPUT"
           elif [ "${GITHUB_REF_TYPE}" = tag ]; then
-            echo "::error::build/ncclient.ref names $ref, which $SERVICE_REPO has no tag for; a release must bundle a released ncclient"
+            echo "::error::build/ncclient.ref names $ref, which is neither a full commit SHA nor a tag of $SERVICE_REPO"
             exit 1
           else
             echo "::warning::$SERVICE_REPO has no tag $ref yet; this build bundles its main branch"

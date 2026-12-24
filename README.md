@@ -102,8 +102,8 @@ every push. The VM is set up like an OPNsense 26.7 host by `build/ci/freebsd-pre
 dependencies from OPNsense's own package repository.
 
 To release:
-1. Set `PLUGIN_VERSION` in `net/nebula-commander/Makefile` and the service tag in
-   `build/ncclient.ref`. That tag must exist.
+1. Set `PLUGIN_VERSION` in `net/nebula-commander/Makefile`, and in `build/ncclient.ref` the
+   service tag or full commit SHA to bundle. It must exist in the service repo.
 2. Push the tag `vX.Y.Z`. CI attaches the package and `SHA256SUMS.txt` to a **draft** release.
 3. Write the release notes and publish the release. `publish.yml` then asks the package site to
    rebuild. The site signs its OPNsense repository from the published releases; see
