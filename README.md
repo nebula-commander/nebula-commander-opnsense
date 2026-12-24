@@ -81,10 +81,38 @@ every device joins the **Nebula** interface group.
   The private key never reaches the browser: editing a pasted config reloads it without its `pki`
   section, and certificate fields left empty keep the saved ones.
 
+## Installing
+
+From the package repository at `pkgs.nebulacommander.com`, on the firewall:
+
+```sh
+fetch -o /usr/local/etc/pkg/repos/NebulaCommander.conf https://pkgs.nebulacommander.com/opnsense/NebulaCommander.conf
+mkdir -p /usr/local/etc/pkg/keys
+fetch -o /usr/local/etc/pkg/keys/nebulacommander-opnsense.pub https://pkgs.nebulacommander.com/opnsense/nebulacommander-opnsense.pub
+```
+
+Then install **os-nebula-commander** under **System > Firmware > Plugins**. OPNsense only
+installs plugins on an up-to-date firewall. To test a package you built yourself, use
+`pkg add <file>`.
+
+## Releasing
+
+CI (`.github/workflows/build.yml`) runs the tests and builds the package in a FreeBSD 15 VM on
+every push. The VM is set up like an OPNsense 26.7 host by `build/ci/freebsd-prepare.sh`, with
+dependencies from OPNsense's own package repository.
+
+To release:
+1. Set `PLUGIN_VERSION` in `net/nebula-commander/Makefile` and the service tag in
+   `build/ncclient.ref`. That tag must exist.
+2. Push the tag `vX.Y.Z`. CI attaches the package and `SHA256SUMS.txt` to a **draft** release.
+3. Write the release notes and publish the release. `publish.yml` then asks the package site to
+   rebuild. The site signs its OPNsense repository from the published releases; see
+   `packaging/opnsense/README.md` in nebula-commander-distribution.
+
 ## Using it
 
-1. Install the package (see Building below), then on the **Settings** tab enable the plugin and
-   press Apply.
+1. Install the plugin (see Installing above), then on the **Settings** tab enable it and press
+   Apply.
 2. **Nebula Commander network:**
    1. In Nebula Commander, create a node for the firewall and generate an enrollment code.
    2. On the **Networks** tab, enter the server URL and the code.

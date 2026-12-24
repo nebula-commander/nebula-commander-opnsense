@@ -9,6 +9,9 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 NEBULA = shutil.which("nebula")
 NEBULA_CERT = shutil.which("nebula-cert")
+# CI sets this: there, tests that need the real binaries must run, not skip.
+if os.environ.get("NC_REQUIRE_NEBULA") and not (NEBULA and NEBULA_CERT):
+    raise RuntimeError("NC_REQUIRE_NEBULA is set but nebula/nebula-cert are not on PATH")
 
 needs_nebula = pytest.mark.skipif(not (NEBULA and NEBULA_CERT), reason="nebula/nebula-cert not installed")
 

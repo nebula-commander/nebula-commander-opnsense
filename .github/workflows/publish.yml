@@ -1,0 +1,37 @@
+name: Publish to pkgs.nebulacommander.com
+
+# When a release is published (not a pre-release), ask the package site's publish workflow to
+# rebuild, so its OPNsense repository picks up the new package. The site is rebuilt from the
+# published releases every time (it keeps no state), and the repository is signed there.
+#
+# Needs the secret PKGS_DISPATCH_TOKEN: a fine-grained token allowed to create repository
+# dispatch events (Contents: read and write) on the repository named by the variable
+# PKGS_PUBLISH_REPO (default nebula-commander/nebula-commander, where the publish workflow
+# runs until it moves to nebula-commander-distribution). Without it, run that repository's
+# "Publish Package Repository" workflow by hand.
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  dispatch:
+    if: github.event_name == 'workflow_dispatch' || !github.event.release.prerelease
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ask the package site to rebuild
+        env:
+          GH_TOKEN: ${{ secrets.PKGS_DISPATCH_TOKEN }}
+          TARGET: ${{ vars.PKGS_PUBLISH_REPO || 'nebula-commander/nebula-commander' }}
+          TAG: ${{ github.event.release.tag_name || github.ref_name }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::warning::PKGS_DISPATCH_TOKEN is not set: run 'Publish Package Repository' in $TARGET by hand"
+            exit 0
+          fi
+          gh api "repos/$TARGET/dispatches" -f event_type=opnsense-release -f "client_payload[tag]=$TAG"
+          echo "Asked $TARGET to publish ($TAG)"

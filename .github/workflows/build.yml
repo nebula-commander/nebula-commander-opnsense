@@ -1,0 +1,137 @@
+name: Build
+
+# Tests and the os-nebula-commander package on every push and pull request. A vX.Y.Z tag
+# also creates a DRAFT GitHub Release with the package: write the release notes by hand,
+# then publish it. Publishing triggers publish.yml, which has pkgs.nebulacommander.com
+# rebuild its OPNsense repository from the published releases.
+#
+# The package is built in a FreeBSD 15 VM (vmactions/freebsd-vm) set up like an OPNsense
+# 26.7 host by build/ci/freebsd-prepare.sh, with the ncclient pinned in build/ncclient.ref.
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  NEBULA_VERSION: 1.12.0
+  NEBULA_LINUX_SHA256: 44bf6ae565cf7e5391ca49e8c5f9e3b825755c385eacf79a1f0d28a0b7d3fe51
+  SERVICE_REPO: nebula-commander/nebula-commander-service
+
+jobs:
+  test:
+    name: Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Nebula (pinned, checksum-verified)
+        run: |
+          curl -fsSL -o /tmp/nebula.tgz \
+            "https://github.com/slackhq/nebula/releases/download/v$NEBULA_VERSION/nebula-linux-amd64.tar.gz"
+          echo "$NEBULA_LINUX_SHA256  /tmp/nebula.tgz" | sha256sum -c -
+          sudo tar -xzf /tmp/nebula.tgz -C /usr/local/bin nebula nebula-cert
+          nebula -version
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Unit tests (ncstandalone)
+        env:
+          NC_REQUIRE_NEBULA: '1'
+        run: |
+          python -m pip install --quiet pytest pyyaml
+          cd python && python -m pytest -q
+
+      - name: Shell syntax
+        run: for f in build/*.sh build/ci/*.sh tests/e2e/*.sh; do sh -n "$f"; done
+
+  package:
+    name: Package (FreeBSD 15, OPNsense 26.7)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve the pinned ncclient
+        id: ncclient
+        run: |
+          ref=$(grep -v '^#' build/ncclient.ref | grep -v '^[[:space:]]*$' | head -1)
+          if git ls-remote --exit-code --tags "https://github.com/$SERVICE_REPO" "refs/tags/$ref" >/dev/null; then
+            echo "ref=$ref" >> "$GITHUB_OUTPUT"
+          elif [ "${GITHUB_REF_TYPE}" = tag ]; then
+            echo "::error::build/ncclient.ref names $ref, which $SERVICE_REPO has no tag for; a release must bundle a released ncclient"
+            exit 1
+          else
+            echo "::warning::$SERVICE_REPO has no tag $ref yet; this build bundles its main branch"
+            echo "ref=main" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ env.SERVICE_REPO }}
+          ref: ${{ steps.ncclient.outputs.ref }}
+          path: .ncclient-src
+          fetch-depth: 0
+
+      - name: Record the ncclient revision
+        run: |
+          sha=$(git -C .ncclient-src rev-parse HEAD)
+          desc=$(git -C .ncclient-src describe --tags --always HEAD)
+          echo "NCCLIENT_REV=$desc $sha" >> "$GITHUB_ENV"
+
+      - name: Build in FreeBSD
+        uses: vmactions/freebsd-vm@v1
+        env:
+          PLUGIN_PYTHON: '313'
+        with:
+          release: '15.1'
+          usesh: true
+          envs: 'NCCLIENT_REV PLUGIN_PYTHON'
+          prepare: sh build/ci/freebsd-prepare.sh
+          run: |
+            set -e
+            sh build/build-pkg.sh --ncclient .ncclient-src/ncclient --ncclient-rev "$NCCLIENT_REV" --out build/out
+            for p in build/out/*.pkg; do pkg info -F "$p" | sed -n '1,/^Annotations/p'; pkg info -d -F "$p"; done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: package
+          path: build/out/*.pkg
+          if-no-files-found: error
+
+  release:
+    name: Draft release
+    if: github.ref_type == 'tag'
+    needs: [test, package]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: package
+          path: dist
+
+      - name: Check the tag matches the package version
+        run: |
+          version=$(sed -n 's/^PLUGIN_VERSION=[[:space:]]*//p' net/nebula-commander/Makefile)
+          [ "$GITHUB_REF_NAME" = "v$version" ] || { echo "::error::tag $GITHUB_REF_NAME but PLUGIN_VERSION is $version"; exit 1; }
+          ls dist/os-nebula-commander-"$version".pkg
+
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist
+          sha256sum os-nebula-commander-*.pkg > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --draft --title "$GITHUB_REF_NAME" \
+            --notes "Draft: replace with the release notes, then publish." os-nebula-commander-*.pkg SHA256SUMS.txt
