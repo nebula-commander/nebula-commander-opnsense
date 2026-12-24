@@ -1,0 +1,9 @@
+<acl>
+    <page-vpn-nebulacommander>
+        <name>VPN: Nebula Commander</name>
+        <patterns>
+            <pattern>ui/nebulacommander/*</pattern>
+            <pattern>api/nebulacommander/*</pattern>
+        </patterns>
+    </page-vpn-nebulacommander>
+</acl>

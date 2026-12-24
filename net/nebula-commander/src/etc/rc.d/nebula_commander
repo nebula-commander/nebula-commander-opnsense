@@ -1,0 +1,89 @@
+#!/bin/sh
+#
+# PROVIDE: nebula_commander
+# REQUIRE: NETWORKING
+# KEYWORD: shutdown
+#
+# Nebula Commander client (ncclient run) under daemon(8). Settings come from
+# /etc/rc.conf.d/nebula_commander, written by the OPNsense template.
+#
+#   nebula_commander_enable    YES/NO (default NO)
+#   nebula_commander_interval  poll interval in seconds (default 60)
+#   nebula_commander_debug     YES/NO: print the poll loop's debug log (default NO)
+
+. /etc/rc.subr
+
+name="nebula_commander"
+rcvar="nebula_commander_enable"
+
+load_rc_config $name
+
+: ${nebula_commander_enable:="NO"}
+: ${nebula_commander_interval:="60"}
+: ${nebula_commander_debug:="NO"}
+
+nebula_bin="/usr/local/libexec/nebula-commander/nebula"
+config_root="/var/db/nebula-commander/nebula/"
+pidfile="/var/run/${name}.pid"
+child_pidfile="/var/run/${name}.child.pid"
+procname="/usr/sbin/daemon"
+command="/usr/sbin/daemon"
+command_args="-f -S -T nebula-commander -r -R 10 -P ${pidfile} -p ${child_pidfile} \
+    /usr/local/sbin/ncclient run --nebula ${nebula_bin} \
+    --output-dir /var/db/nebula-commander/nebula --interval ${nebula_commander_interval}"
+
+start_precmd="${name}_prestart"
+stop_precmd="${name}_prestop"
+stop_postcmd="${name}_poststop"
+
+# A Nebula left behind by an ncclient that did not exit cleanly (killed, crashed) keeps its
+# tun device, and holds daemon(8)'s output pipe so daemon never notices the exit and never
+# restarts. Only ncclient's Nebulas are matched (configs under config_root; the standalone
+# runner's are its own business).
+nebula_commander_kill_strays()
+{
+	if pgrep -f "^${nebula_bin} -config ${config_root}" >/dev/null 2>&1; then
+		pkill -TERM -f "^${nebula_bin} -config ${config_root}"
+		sleep 2
+		pkill -KILL -f "^${nebula_bin} -config ${config_root}" 2>/dev/null || true
+	fi
+}
+
+nebula_commander_prestart()
+{
+	nebula_commander_kill_strays
+	mkdir -p /var/db/nebula-commander/nebula /var/run/ncclient/routing
+	chmod 0700 /var/db/nebula-commander
+	if checkyesno nebula_commander_debug; then
+		export NCCLIENT_DEBUG=1
+	fi
+}
+
+nebula_commander_prestop()
+{
+	# daemon(8) only exits once its child's output pipe closes. If ncclient is already gone,
+	# an orphaned Nebula still holds that pipe and stop would wait forever.
+	if ! { [ -s "${child_pidfile}" ] && kill -0 "$(cat "${child_pidfile}")" 2>/dev/null; }; then
+		nebula_commander_kill_strays
+	fi
+}
+
+nebula_commander_poststop()
+{
+	# ncclient withdraws its routing state on a clean stop; if it was killed, drop what is
+	# left so the firewall's automatic rules go with it.
+	# nb-* files belong to the standalone runner (rc.d/nebula_standalone).
+	_removed=0
+	for _f in /var/run/ncclient/routing/*.json; do
+		[ -e "${_f}" ] || continue
+		case "${_f##*/}" in nb-*) continue ;; esac
+		rm -f "${_f}" && _removed=1
+	done
+	if [ "${_removed}" = 1 ]; then
+		/usr/local/sbin/configctl filter reload >/dev/null 2>&1 || true
+	fi
+	nebula_commander_kill_strays
+	rm -f "${child_pidfile}"
+}
+
+run_rc_command "$1"

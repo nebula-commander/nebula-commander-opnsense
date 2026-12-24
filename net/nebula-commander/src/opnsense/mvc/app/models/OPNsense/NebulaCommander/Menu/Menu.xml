@@ -1,0 +1,11 @@
+<menu>
+    <VPN>
+        <NebulaCommander VisibleName="Nebula Commander" cssClass="fa fa-circle-nodes fa-fw">
+            <Status order="10" url="/ui/nebulacommander#status"/>
+            <Networks order="20" url="/ui/nebulacommander#networks"/>
+            <Routes order="30" url="/ui/nebulacommander#routes"/>
+            <Settings order="40" url="/ui/nebulacommander#settings"/>
+            <LogFile order="50" VisibleName="Log File" url="/ui/diagnostics/log/core/nebulacommander"/>
+        </NebulaCommander>
+    </VPN>
+</menu>

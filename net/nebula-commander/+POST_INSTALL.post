@@ -1,0 +1,6 @@
+# Upgrade: restart a running client on the new code. Enrollments and the device
+# token in /var/db/nebula-commander are kept.
+if [ -f /var/run/nebula_commander.pid ] && \
+    /usr/local/etc/rc.d/nebula_commander status >/dev/null 2>&1; then
+	/usr/local/etc/rc.d/nebula_commander restart >/dev/null 2>&1 || true
+fi

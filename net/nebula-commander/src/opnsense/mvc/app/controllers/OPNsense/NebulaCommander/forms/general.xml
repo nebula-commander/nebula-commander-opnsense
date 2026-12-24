@@ -1,0 +1,27 @@
+<form>
+    <field>
+        <id>general.enabled</id>
+        <label>Enable</label>
+        <type>checkbox</type>
+        <help>Run the Nebula Commander client. It connects this firewall to every network enrolled on the Networks tab.</help>
+    </field>
+    <field>
+        <id>general.interval</id>
+        <label>Poll interval</label>
+        <type>text</type>
+        <help>How often to fetch the configuration and certificates from the Nebula Commander server, in seconds (15 to 3600). Changes made on this page are applied right away regardless.</help>
+    </field>
+    <field>
+        <id>general.autoRules</id>
+        <label>Automatic firewall rules</label>
+        <type>checkbox</type>
+        <help>Add the pass and outbound NAT rules the routes advertised for this firewall need: Nebula's UDP port on WAN, forwarding from the Nebula group to each advertised subnet and, as an exit node, NAT of the overlay network out of WAN. Which nodes may use a route is still decided by the firewall rules in Nebula Commander. Turn this off to write your own rules on the Nebula interface group.</help>
+    </field>
+    <field>
+        <id>general.debug</id>
+        <label>Debug logging</label>
+        <type>checkbox</type>
+        <advanced>true</advanced>
+        <help>Log routing, DNS and heartbeat details on every poll.</help>
+    </field>
+</form>

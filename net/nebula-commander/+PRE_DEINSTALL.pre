@@ -1,0 +1,5 @@
+# Stop the client before its files go: it withdraws its routing state, so the
+# automatic firewall rules are dropped on the next filter reload.
+if [ -x /usr/local/etc/rc.d/nebula_commander ]; then
+	/usr/local/etc/rc.d/nebula_commander onestop >/dev/null 2>&1 || true
+fi

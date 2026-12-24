@@ -1,0 +1,16 @@
+<metadata>
+    <NebulaCommander>
+        <filename>NebulaCommander.js</filename>
+        <endpoints>
+            <endpoint>/api/nebulacommander/status/get</endpoint>
+        </endpoints>
+        <translations>
+            <title>Nebula Commander</title>
+            <noData>Could not fetch data</noData>
+            <stopped>The Nebula Commander service is not running</stopped>
+            <notEnrolled>Not enrolled in any network</notEnrolled>
+            <router>Subnet router</router>
+            <exitNode>Exit node</exitNode>
+        </translations>
+    </NebulaCommander>
+</metadata>

@@ -1,0 +1,70 @@
+# Lighthouse and peer for the plugin's end-to-end test (run.sh). Both run the ncclient
+# Docker image from nebula-commander-service (build it as nc-e2e-ncclient:local, or set
+# NCCLIENT_IMAGE) in their own network namespace on the testbed's Docker network, so they
+# reach the OPNsense guest like any other host on its WAN side.
+#
+#   NC_SERVER            the Nebula Commander server, as the containers reach it
+#   LIGHTHOUSE_CODE      one-time enrollment codes (only needed until the token exists)
+#   PEER_CODE
+#   LIGHTHOUSE_UDP_PORT  host UDP port published for the lighthouse (its public endpoint in NC)
+
+x-ncclient: &ncclient
+  image: ${NCCLIENT_IMAGE:-nc-e2e-ncclient:local}
+  cap_add: [NET_ADMIN]
+  devices: ["/dev/net/tun:/dev/net/tun"]
+  cpus: 1
+  mem_limit: 512m
+  restart: unless-stopped
+  networks: [testbed]
+
+services:
+  lighthouse:
+    <<: *ncclient
+    hostname: e2e-lighthouse
+    environment:
+      NEBULA_COMMANDER_SERVER: ${NC_SERVER:?set NC_SERVER}
+      NEBULA_OUTPUT_DIR: /data/nebula
+      NEBULA_DEVICE_TOKEN_FILE: /data/nebula-commander/token
+      ENROLL_CODE: ${LIGHTHOUSE_CODE:-}
+    ports: ["${LIGHTHOUSE_UDP_PORT:-4243}:4242/udp"]
+    volumes: ["lighthouse-data:/data"]
+
+  peer:
+    <<: *ncclient
+    hostname: e2e-peer
+    # The peer takes OPNsense as its exit node in the test: ncclient's exit routing
+    # changes this container's routes only.
+    sysctls:
+      net.ipv4.conf.all.src_valid_mark: "1"
+    environment:
+      NEBULA_COMMANDER_SERVER: ${NC_SERVER:?set NC_SERVER}
+      NEBULA_OUTPUT_DIR: /data/nebula
+      NEBULA_DEVICE_TOKEN_FILE: /data/nebula-commander/token
+      ENROLL_CODE: ${PEER_CODE:-}
+    volumes: ["peer-data:/data"]
+
+  # A plain Nebula network for the standalone-config test (standalone-pki.sh writes
+  # .standalone/ first). Same image, but plain `nebula`, no ncclient.
+  sa-lighthouse:
+    <<: *ncclient
+    profiles: [standalone]
+    hostname: sa-lighthouse
+    entrypoint: ["nebula", "-config", "/etc/nebula/config.yaml"]
+    ports: ["${SA_LIGHTHOUSE_UDP_PORT:-4244}:4242/udp"]
+    volumes: ["./.standalone/lighthouse:/etc/nebula:ro"]
+
+  sa-peer:
+    <<: *ncclient
+    profiles: [standalone]
+    hostname: sa-peer
+    entrypoint: ["nebula", "-config", "/etc/nebula/config.yaml"]
+    volumes: ["./.standalone/peer:/etc/nebula:ro"]
+
+networks:
+  testbed:
+    name: testbed_default
+    external: true
+
+volumes:
+  lighthouse-data:
+  peer-data:

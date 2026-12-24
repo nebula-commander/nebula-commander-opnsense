@@ -1,0 +1,2 @@
+rc.conf.d:/etc/rc.conf.d/nebula_commander
+rc.conf.d.standalone:/etc/rc.conf.d/nebula_standalone

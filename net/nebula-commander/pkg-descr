@@ -1,0 +1,14 @@
+Nebula Commander client for OPNsense.
+
+Enrolls this firewall in a Nebula overlay network managed by a Nebula
+Commander server (one-time enrollment code), runs Nebula, and keeps its
+configuration and certificates current. When the server's administrator
+advertises one of this firewall's subnets or makes it an exit node, the
+plugin adds the matching firewall pass and outbound NAT rules. Routes
+offered by other subnet routers in the network can be accepted for
+site-to-site links. A "Nebula" interface group carries your own rules.
+
+Bundles ncclient (the Nebula Commander device client) and the upstream
+Nebula binaries.
+
+WWW: https://nebulacommander.com/

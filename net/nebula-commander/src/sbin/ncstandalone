@@ -1,0 +1,12 @@
+#!/bin/sh
+# The standalone-network runner (plain Nebula configs, no Nebula Commander server), with the
+# same environment as /usr/local/sbin/ncclient so it publishes routing state the same way.
+export PYTHONPATH=/usr/local/lib/nebula-commander
+export NEBULA_COMMANDER_CONFIG_DIR=/var/db/nebula-commander
+export NCSTANDALONE_DIR=/var/db/nebula-commander/standalone
+export NCSTANDALONE_NEBULA=/usr/local/libexec/nebula-commander/nebula
+export NCSTANDALONE_NEBULA_CERT=/usr/local/libexec/nebula-commander/nebula-cert
+export NCCLIENT_IFGROUP=nebula
+export NCCLIENT_ROUTING_STATE_DIR=/var/run/ncclient/routing
+umask 077
+exec /usr/local/bin/python3 -s -P -m ncstandalone "$@"

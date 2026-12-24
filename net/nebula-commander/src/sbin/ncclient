@@ -1,0 +1,12 @@
+#!/bin/sh
+# ncclient as packaged for OPNsense: the bundled copy, with its state under
+# /var/db/nebula-commander and the device token kept in a root-only file (no keyring here).
+export PYTHONPATH=/usr/local/lib/nebula-commander
+export NEBULA_COMMANDER_CONFIG_DIR=/var/db/nebula-commander
+export NEBULA_COMMANDER_OUTPUT_DIR=/var/db/nebula-commander/nebula
+export NEBULA_DEVICE_TOKEN_FILE=/var/db/nebula-commander/token
+export NCCLIENT_IFGROUP=nebula
+export NCCLIENT_ROUTING_STATE_DIR=/var/run/ncclient/routing
+umask 077
+# -s -P: no user site-packages, no current directory on sys.path (-I would also drop PYTHONPATH).
+exec /usr/local/bin/python3 -s -P -m ncclient "$@"

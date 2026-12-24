@@ -1,0 +1,26 @@
+<model>
+    <mount>//OPNsense/nebulacommander/general</mount>
+    <description>Nebula Commander client</description>
+    <version>0.1.0</version>
+    <items>
+        <enabled type="BooleanField">
+            <Default>0</Default>
+            <Required>Y</Required>
+        </enabled>
+        <interval type="IntegerField">
+            <Default>60</Default>
+            <MinimumValue>15</MinimumValue>
+            <MaximumValue>3600</MaximumValue>
+            <Required>Y</Required>
+            <ValidationMessage>Poll interval must be between 15 and 3600 seconds.</ValidationMessage>
+        </interval>
+        <debug type="BooleanField">
+            <Default>0</Default>
+            <Required>Y</Required>
+        </debug>
+        <autoRules type="BooleanField">
+            <Default>1</Default>
+            <Required>Y</Required>
+        </autoRules>
+    </items>
+</model>

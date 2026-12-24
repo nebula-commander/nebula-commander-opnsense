@@ -1,0 +1,72 @@
+#!/bin/sh
+#
+# PROVIDE: nebula_standalone
+# REQUIRE: NETWORKING
+# KEYWORD: shutdown
+#
+# Standalone Nebula networks (configs added on the plugin's Networks tab, no Nebula Commander
+# server) under daemon(8). Settings come from /etc/rc.conf.d/nebula_standalone, written by
+# the OPNsense template.
+#
+#   nebula_standalone_enable   YES/NO (default NO)
+
+. /etc/rc.subr
+
+name="nebula_standalone"
+rcvar="nebula_standalone_enable"
+
+load_rc_config $name
+
+: ${nebula_standalone_enable:="NO"}
+
+nebula_bin="/usr/local/libexec/nebula-commander/nebula"
+config_root="/var/db/nebula-commander/standalone/"
+pidfile="/var/run/${name}.pid"
+child_pidfile="/var/run/${name}.child.pid"
+procname="/usr/sbin/daemon"
+command="/usr/sbin/daemon"
+command_args="-f -S -T nebula-commander -r -R 10 -P ${pidfile} -p ${child_pidfile} \
+    /usr/local/sbin/ncstandalone run"
+
+start_precmd="${name}_prestart"
+stop_precmd="${name}_prestop"
+stop_postcmd="${name}_poststop"
+
+# Same reasoning as rc.d/nebula_commander: a Nebula orphaned by a runner that died keeps its
+# device and daemon(8)'s output pipe. Only this runner's Nebulas (configs under config_root).
+nebula_standalone_kill_strays()
+{
+	if pgrep -f "^${nebula_bin} -config ${config_root}" >/dev/null 2>&1; then
+		pkill -TERM -f "^${nebula_bin} -config ${config_root}"
+		sleep 2
+		pkill -KILL -f "^${nebula_bin} -config ${config_root}" 2>/dev/null || true
+	fi
+}
+
+nebula_standalone_prestart()
+{
+	nebula_standalone_kill_strays
+	mkdir -p "${config_root}" /var/run/ncclient/routing
+	chmod 0700 /var/db/nebula-commander "${config_root}"
+}
+
+nebula_standalone_prestop()
+{
+	if ! { [ -s "${child_pidfile}" ] && kill -0 "$(cat "${child_pidfile}")" 2>/dev/null; }; then
+		nebula_standalone_kill_strays
+	fi
+}
+
+nebula_standalone_poststop()
+{
+	# The runner withdraws its devices' state on a clean stop; if it was killed, drop what is
+	# left (nb-* only: nc-* belongs to ncclient) so the automatic rules go with it.
+	if [ -n "$(ls /var/run/ncclient/routing/nb-*.json 2>/dev/null)" ]; then
+		rm -f /var/run/ncclient/routing/nb-*.json
+		/usr/local/sbin/configctl filter reload >/dev/null 2>&1 || true
+	fi
+	nebula_standalone_kill_strays
+	rm -f "${child_pidfile}"
+}
+
+run_rc_command "$1"

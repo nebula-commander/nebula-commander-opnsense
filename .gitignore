@@ -1,0 +1,8 @@
+# Staged by build/build-pkg.sh, never committed: the pinned ncclient and Nebula binaries.
+/net/nebula-commander/src/lib/
+/net/nebula-commander/src/libexec/
+/net/nebula-commander/work/
+/build/out/
+__pycache__/
+*.pyc
+/tests/e2e/.standalone/
