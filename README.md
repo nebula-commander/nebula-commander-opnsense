@@ -30,7 +30,10 @@ admitted:
 - a pass from the Nebula group to each routed subnet;
 - for an exit node, a pass to anything but the firewall itself, plus outbound NAT of the overlay
   network on WAN;
-- a WAN pass for Nebula's UDP port when it is fixed.
+- a WAN pass for Nebula's UDP port when it is fixed;
+- a block from the Nebula group to the firewall's own addresses, such as the GUI and SSH on the LAN
+  address. A routed subnet reaches the hosts behind the firewall, not the firewall itself. Your own
+  pass rules on the Nebula group run first, so you can still allow access to the firewall.
 
 Switch the automatic rules off to write your own on the Nebula group.
 

@@ -209,12 +209,36 @@ function nebulacommander_firewall(\OPNsense\Firewall\Plugin $fw)
         'type' => 'pass',
     ];
 
+    /* The firewall's own addresses are never reachable through the automatic rules. Its LAN
+     * address sits inside the LAN it routes, so the route pass below would otherwise open
+     * its SSH and GUI to every node allowed to use that route. These rules run after the
+     * admin's own (floating, group and interface rules come first), so a rule on the Nebula
+     * group can still allow access to the firewall on purpose. */
+    $states = nebulacommander_states();
+    if ($have_group && !empty($states)) {
+        foreach (['inet', 'inet6'] as $inet) {
+            $fw->registerFilterRule(
+                500000,
+                [
+                    'interface' => NEBULACOMMANDER_IFGROUP,
+                    'direction' => 'in',
+                    'ipprotocol' => $inet,
+                    'to' => '(self)',
+                    'type' => 'block',
+                    'quick' => true,
+                    'descr' => 'Nebula Commander: no access to this firewall over Nebula',
+                ],
+                $base
+            );
+        }
+    }
+
     $ports_opened = [];
     /* One rule per destination, however many devices route it (an enrolled and a
      * standalone network can both route the LAN): the rules match the whole group anyway. */
     $routes_passed = [];
     $exit_passed = [];
-    foreach (nebulacommander_states() as $state) {
+    foreach ($states as $state) {
         $dev = $state['tun_dev'];
 
         /* Nebula's own UDP port on WAN: lets peers reach this firewall directly. A random

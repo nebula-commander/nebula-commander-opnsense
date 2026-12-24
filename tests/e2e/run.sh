@@ -17,6 +17,7 @@
 #   LAN_SSH_PORT   2227                  lan-host guest SSH
 #   NC_SERVER      http://172.18.0.1:8081
 #   LAN_HOST_IP    192.168.56.181        lan-host's address on OPNsense's LAN
+#   LAN_GW_IP      192.168.56.1          OPNsense's own LAN address
 #   NC_PEER_IP     10.88.0.3             the NC peer's overlay IP
 #   SA_PEER_IP     10.99.0.3             the plain-Nebula peer's overlay IP
 #   SA_SSH_EXPECT  open|closed           whether the standalone config lets the peer reach
@@ -75,6 +76,11 @@ c_mesh_to_lan_routed() {
 	docker exec nc-e2e-peer-web wget -q -T 8 -O /dev/null "http://$LAN_HOST_IP/" >/dev/null 2>&1
 	wait $pid
 }
+c_firewall_closed() {
+	# The router's own LAN address is inside the routed LAN, but not reachable over Nebula.
+	banner=$(docker exec nc-e2e-peer-web sh -c "echo | nc -w 5 ${LAN_GW_IP:-192.168.56.1} 22" 2>/dev/null | head -c 7)
+	[ -z "$banner" ] || { echo "got an SSH banner from the firewall: $banner"; return 1; }
+}
 c_lan_to_mesh() { lan "curl -s --max-time 8 http://$NC_PEER_IP:8080/" | grep -q "peer-ok"; }
 c_exit_node() {
 	wan=$(opn 'ifconfig vtnet0 inet | sed -n "s/.*inet \([0-9.]*\).*/\1/p" | head -1')
@@ -117,6 +123,7 @@ cmd_check() {
 	check "pf exit-node pass rule and outbound NAT" c_pf_exit
 	check "NC peer -> LAN host (HTTP)" c_mesh_to_lan
 	check "NC peer -> LAN host is routed (LAN host sees overlay IP)" c_mesh_to_lan_routed
+	check "the firewall itself is not reachable over the route" c_firewall_closed
 	check "LAN host -> NC peer (HTTP over the router)" c_lan_to_mesh
 	check "exit node: peer traffic leaves WAN NAT'd" c_exit_node
 	check "standalone network running" c_sa_running
