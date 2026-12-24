@@ -20,6 +20,7 @@ class FakeRouting:
 
     def apply_routes(self, unsafe_routes, tun_dev, debug_log=None, listen_port=None):
         self.applied.append((tun_dev, sorted(r["route"] for r in unsafe_routes), listen_port))
+        self.entries = list(unsafe_routes)
 
     def withdraw(self, tun_dev, debug_log=None):
         self.withdrawn.append(tun_dev)
@@ -69,6 +70,8 @@ def test_starts_and_publishes_cert_routes(setup, pki):
     inst = r.instances[e["id"]]
     assert inst.proc.poll() is None
     assert routing.applied[-1] == (e["tun_dev"], ["0.0.0.0/0", "192.168.56.0/24"], 4243)
+    # Every route is scoped to this network's own overlay (no server names consumers).
+    assert {tuple(x["sources"]) for x in routing.entries} == {("10.77.0.0/24",)}
     assert _status(e)["state"] == "running"
     # Published again on every pass (the device appears after Nebula starts).
     r.reconcile()
@@ -155,3 +158,11 @@ def test_stop_all_stops_everything(setup, pki):
     assert all(p.poll() is not None for p in procs)
     assert sorted(routing.withdrawn) == sorted([a["tun_dev"], b["tun_dev"]])
     assert _status(a)["state"] == "stopped"
+
+
+def test_route_sources_add_subnets_reached_through_other_nodes():
+    from ncstandalone.runner import _route_sources
+    host = {"networks": ["10.77.0.2/24"]}
+    config = {"tun": {"unsafe_routes": [{"route": "172.20.0.0/24", "via": "10.77.0.9"},
+                                         {"route": "0.0.0.0/0", "via": "10.77.0.9"}, "junk"]}}
+    assert _route_sources(host, config) == ["10.77.0.0/24", "172.20.0.0/24"]

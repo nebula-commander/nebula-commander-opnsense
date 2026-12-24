@@ -26,10 +26,17 @@ Tested on OPNsense 26.7 (FreeBSD 15.1, amd64) with Nebula 1.12.0.
 | pf (OPNsense) | That forwarded traffic may leave the Nebula interfaces at all | The plugin's automatic rules (Settings > Automatic firewall rules), or your own rules on the **Nebula** interface group |
 
 Nebula filters first. The automatic pf rules only open the path for traffic Nebula has already
-admitted:
-- a pass from the Nebula group to each routed subnet;
-- for an exit node, a pass to anything but the firewall itself, plus outbound NAT of the overlay
-  network on WAN;
+admitted. They also check each route again by source, because Nebula admits an exit node's users
+to `0.0.0.0/0`, and that includes the LANs behind this firewall:
+- a pass to each routed subnet, from a pf table of that route's users. These are Nebula
+  Commander's "Used by" members and the subnets they route. A route with no users gets no rule.
+- for an exit node, a pass from the exit route's users to anything outside `<nc_not_exit>`
+  (private space, the overlays, the routed subnets), plus outbound NAT of the overlay network on
+  WAN. A user who should also reach a LAN goes in that route's "Used by" too.
+- a standalone config, or a Nebula Commander server up to 0.9.2, sends no user lists. Its routes
+  are then limited to the device's own overlay network: other Nebula networks are kept out, but
+  exit users of the same network are not.
+- table files live in `/var/db/nebula-commander/pf/` and are rewritten on every filter reload;
 - a WAN pass for Nebula's UDP port when it is fixed;
 - a block from the Nebula group to the firewall's own addresses, such as the GUI and SSH on the LAN
   address. A routed subnet reaches the hosts behind the firewall, not the firewall itself. Your own
@@ -138,14 +145,19 @@ a `git archive` of the service repo and copies the package to `build/out/`.
      - exit-node NAT;
      - the standalone network and its firewall;
      - the log target.
+  5. Optionally, `NC_TOKEN_FILE=<file with an NC API token> tests/e2e/run.sh exit-only`. It
+     makes the peer an exit-only user and checks that it reaches the internet but not the LAN.
+     Then it restores both routes.
 
 ## Known limits
 
 - **No per-port control of a routed subnet in Nebula Commander yet.** A route's "Used by"
   consumers may reach the whole subnet on any port; group rules only cover the firewall's own
   overlay IP. Standalone configs can scope ports with `local_cidr` rules.
-- **An exit-node consumer can also reach the subnets behind the exit node.** Its Nebula rule allows
-  `0.0.0.0/0`, and so does the pf exit rule.
+- An exit node doesn't forward to private addresses upstream (an ISP router on `192.168.0.1`, a
+  corporate network). Advertise such a network as a route to reach it.
+- Changes to a route's "Used by" list (or to a group in it) reach pf on the next poll, about a
+  minute.
 - No DNS integration (Unbound) and no overlapping-subnet remapping.
 - The firewall does not use another node as its own exit node.
 - On plain FreeBSD (without OPNsense) only IP forwarding is set up, and NAT is left to you.

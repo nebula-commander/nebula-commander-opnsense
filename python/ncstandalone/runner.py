@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import datetime as _dt
 import hashlib
+import ipaddress
 import os
 import subprocess  # nosec B404 - fixed argv, shell=False
 import time
@@ -58,6 +59,30 @@ class _Instance:
     proc: Optional[subprocess.Popen] = None
 
 
+EXIT_ROUTES = ("0.0.0.0/0", "::/0")
+
+
+def _route_sources(host: dict, config: dict) -> list[str]:
+    """Who may send through this node's routes, for the host firewall: its own overlay
+    network(s), plus the subnets it reaches through other nodes (tun.unsafe_routes), so a
+    site-to-site peer's LAN keeps working. Nebula's own `firewall:` section still decides
+    which of them get in. A standalone network has no server to name a route's consumers,
+    so this keeps one network's routes from being used through another network's device."""
+    nets = set()
+    candidates = list(host.get("networks") or [])
+    for entry in ((config.get("tun") or {}).get("unsafe_routes") or []):
+        if isinstance(entry, dict):
+            candidates.append(entry.get("route"))
+    for value in candidates:
+        try:
+            net = ipaddress.ip_network(str(value or "").strip(), strict=False)
+        except ValueError:
+            continue
+        if str(net) not in EXIT_ROUTES:
+            nets.add(net)
+    return [str(n) for n in sorted(nets, key=lambda n: (n.version, n))]
+
+
 class Runner:
     def __init__(self, base: str, nebula: str, nebula_cert: str, routing=None,
                  log: Callable[[str], None] = print, clock: Callable[[], float] = time.monotonic,
@@ -94,7 +119,8 @@ class Runner:
     def _start(self, entry: dict, config_hash: str) -> None:
         config = store.load_config(entry["config_path"])
         host = cert_details(((config.get("pki") or {}).get("cert") or ""), self.nebula_cert)
-        routes = [{"route": r} for r in host.get("unsafe_networks") or []]
+        sources = _route_sources(host, config)
+        routes = [{"route": r, "sources": sources} for r in host.get("unsafe_networks") or []]
         port = (config.get("listen") or {}).get("port")
         inst = _Instance(entry["id"], entry["name"], entry["tun_dev"], entry["config_path"], config_hash,
                          routes=routes, listen_port=int(port) if isinstance(port, int) else None)

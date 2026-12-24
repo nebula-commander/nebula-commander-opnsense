@@ -17,14 +17,28 @@
  * Nebula Commander administrator advertised for this firewall, whether it is an exit node,
  * Nebula's listen port, the overlay networks) and runs `configctl filter reload` when that
  * changes. The filter reload calls nebulacommander_firewall() below, which turns the files
- * into pass and outbound NAT rules. Who may use a route is still decided by Nebula's own
- * firewall (the rules in Nebula Commander); these rules only let pf forward what Nebula
- * already admitted.
+ * into pass and outbound NAT rules.
+ *
+ * Nebula's own firewall (the rules in Nebula Commander) decides who gets in, but it admits an
+ * exit node's users to 0.0.0.0/0, which also covers every LAN behind this firewall. So pf
+ * scopes each route again by source: a pf table per device and route holds the route's
+ * users ("sources" in the state file, from Nebula Commander's "Used by"), and the exit rule
+ * only passes to destinations outside private space and the routed subnets. A state without
+ * sources (a standalone config, or a Nebula Commander server up to 0.9.2) is scoped to the
+ * device's own overlay network.
  */
 
 const NEBULACOMMANDER_STATE_DIR = '/var/run/ncclient/routing';
 const NEBULACOMMANDER_IFGROUP = 'nebula';
 const NEBULACOMMANDER_EXIT_ROUTES = ['0.0.0.0/0', '::/0'];
+/* pf table files, rewritten on every filter reload. */
+const NEBULACOMMANDER_TABLE_DIR = '/var/db/nebula-commander/pf';
+/* Destinations an exit node never forwards to (same list as ncclient's route_scope). */
+const NEBULACOMMANDER_NOT_EXIT = [
+    '0.0.0.0/8', '10.0.0.0/8', '100.64.0.0/10', '127.0.0.0/8', '169.254.0.0/16',
+    '172.16.0.0/12', '192.168.0.0/16', '224.0.0.0/4', '240.0.0.0/4',
+    '::1/128', 'fc00::/7', 'fe80::/10', 'ff00::/8',
+];
 
 function nebulacommander_settings()
 {
@@ -90,6 +104,51 @@ function nebulacommander_network($cidr)
 function nebulacommander_is_inet6($cidr)
 {
     return strpos($cidr, ':') !== false;
+}
+
+/**
+ * Who may use $route through this device, as clean CIDRs. With "sources" in the state, the
+ * route's entry ([] = no one); without, the device's own overlay network.
+ */
+function nebulacommander_route_sources($state, $route)
+{
+    if (isset($state['sources']) && is_array($state['sources'])) {
+        $raw = $state['sources'][$route] ?? [];
+    } else {
+        $raw = $state['overlay_networks'] ?? [];
+    }
+    $nets = [];
+    foreach (is_array($raw) ? $raw : [] as $cidr) {
+        $net = nebulacommander_network($cidr);
+        if ($net !== null && !in_array($net, NEBULACOMMANDER_EXIT_ROUTES) && !in_array($net, $nets)) {
+            $nets[] = $net;
+        }
+    }
+    return $nets;
+}
+
+/**
+ * Write a pf table file (atomically) and register the table; returns "<name>" for a rule.
+ */
+function nebulacommander_table(\OPNsense\Firewall\Plugin $fw, $name, $nets, &$written)
+{
+    if (!is_dir(NEBULACOMMANDER_TABLE_DIR)) {
+        @mkdir(NEBULACOMMANDER_TABLE_DIR, 0755, true);
+    }
+    $path = NEBULACOMMANDER_TABLE_DIR . "/{$name}.txt";
+    $tmp = "{$path}.tmp";
+    @file_put_contents($tmp, implode("\n", $nets) . "\n");
+    @chmod($tmp, 0644);
+    @rename($tmp, $path);
+    $written[] = $path;
+    $fw->registerTable($name, false, $path);
+    return "<{$name}>";
+}
+
+function nebulacommander_table_name($dev, $route)
+{
+    /* pf table names are at most 31 characters */
+    return 'nc_' . substr(md5("{$dev}|{$route}"), 0, 16);
 }
 
 function nebulacommander_services()
@@ -234,10 +293,19 @@ function nebulacommander_firewall(\OPNsense\Firewall\Plugin $fw)
     }
 
     $ports_opened = [];
-    /* One rule per destination, however many devices route it (an enrolled and a
-     * standalone network can both route the LAN): the rules match the whole group anyway. */
-    $routes_passed = [];
-    $exit_passed = [];
+    $written = [];
+    /* Exit traffic never goes to private space, any overlay or any routed subnet: those are
+     * reached through routes, by the route's own users. */
+    $not_exit = NEBULACOMMANDER_NOT_EXIT;
+    foreach ($states as $state) {
+        foreach (array_merge($state['overlay_networks'] ?? [], $state['routes'] ?? []) as $cidr) {
+            $net = nebulacommander_network($cidr);
+            if ($net !== null && !in_array($net, NEBULACOMMANDER_EXIT_ROUTES) && !in_array($net, $not_exit)) {
+                $not_exit[] = $net;
+            }
+        }
+    }
+    $not_exit_table = null;
     foreach ($states as $state) {
         $dev = $state['tun_dev'];
 
@@ -265,45 +333,60 @@ function nebulacommander_firewall(\OPNsense\Firewall\Plugin $fw)
             continue;
         }
 
-        /* Subnet router: forward what arrives over Nebula to the advertised subnets. */
+        /* Subnet router: forward to each advertised subnet, from that route's users only. A
+         * route nobody uses gets no rule. The rules sit on the Nebula group (pf can't name a
+         * device that isn't assigned); Nebula only accepts a packet on a device from a peer
+         * whose certificate holds the source, so one network's sources don't arrive on
+         * another's device. */
         foreach ($state['routes'] ?? [] as $route) {
             $net = nebulacommander_network($route);
-            if ($net === null || in_array($net, NEBULACOMMANDER_EXIT_ROUTES) || in_array($net, $routes_passed)) {
+            if ($net === null || in_array($net, NEBULACOMMANDER_EXIT_ROUTES)) {
                 continue;
             }
-            $routes_passed[] = $net;
+            $sources = nebulacommander_route_sources($state, $net);
+            if (empty($sources)) {
+                continue;
+            }
             $fw->registerFilterRule(
                 500000,
                 [
                     'interface' => NEBULACOMMANDER_IFGROUP,
                     'direction' => 'in',
                     'ipprotocol' => nebulacommander_is_inet6($net) ? 'inet6' : 'inet',
+                    'from' => nebulacommander_table($fw, nebulacommander_table_name($dev, $net), $sources, $written),
                     'to' => $net,
-                    'descr' => "Nebula Commander: route {$net}",
+                    'descr' => "Nebula Commander: route {$net} ({$dev})",
                 ],
                 $base
             );
         }
 
-        /* Exit node: anything but the firewall itself, NAT'd out of WAN. The firewall's own
-         * services over Nebula stay closed unless you add rules on the Nebula group. */
+        /* Exit node: from the exit route's users to the internet only, NAT'd out of WAN. The
+         * firewall itself stays closed (the block rule above comes first). */
         $exit_routes = $state['exit_routes'] ?? [];
         if (!empty($state['exit_node']) && !empty($exit_routes)) {
             foreach ($exit_routes as $exit) {
-                $inet = nebulacommander_is_inet6($exit) ? 'inet6' : 'inet';
-                if (in_array($inet, $exit_passed)) {
+                if (!in_array($exit, NEBULACOMMANDER_EXIT_ROUTES)) {
                     continue;
                 }
-                $exit_passed[] = $inet;
+                $inet = nebulacommander_is_inet6($exit) ? 'inet6' : 'inet';
+                $sources = nebulacommander_route_sources($state, $exit);
+                if (empty($sources)) {
+                    continue;
+                }
+                if ($not_exit_table === null) {
+                    $not_exit_table = nebulacommander_table($fw, 'nc_not_exit', $not_exit, $written);
+                }
                 $fw->registerFilterRule(
                     500000,
                     [
                         'interface' => NEBULACOMMANDER_IFGROUP,
                         'direction' => 'in',
                         'ipprotocol' => $inet,
-                        'to' => '(self)',
+                        'from' => nebulacommander_table($fw, nebulacommander_table_name($dev, $exit), $sources, $written),
+                        'to' => $not_exit_table,
                         'to_not' => true,
-                        'descr' => "Nebula Commander: exit node",
+                        'descr' => "Nebula Commander: exit node ({$dev})",
                     ],
                     $base
                 );
@@ -324,6 +407,12 @@ function nebulacommander_firewall(\OPNsense\Firewall\Plugin $fw)
                     ]);
                 }
             }
+        }
+    }
+
+    foreach (glob(NEBULACOMMANDER_TABLE_DIR . '/*.txt') ?: [] as $path) {
+        if (!in_array($path, $written)) {
+            @unlink($path);
         }
     }
 }

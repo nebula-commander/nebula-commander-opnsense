@@ -5,6 +5,8 @@
 #                             lighthouse + peer) and the helper sidecars
 #   tests/e2e/run.sh check    run every check against the running setup; exit 1 if any fails
 #   tests/e2e/run.sh down     stop the containers (volumes are kept)
+#   tests/e2e/run.sh exit-only  make the NC peer an exit-node-only consumer (through the NC
+#                             API), check it reaches the internet but not the LAN, restore
 #
 # Assumes the one-time setup in README.md is done: testbed guests `opnsense` and `lan-host`
 # running, the plugin installed and enabled, OPNsense enrolled in the NC dev server's network
@@ -22,6 +24,8 @@
 #   SA_PEER_IP     10.99.0.3             the plain-Nebula peer's overlay IP
 #   SA_SSH_EXPECT  open|closed           whether the standalone config lets the peer reach
 #                                        lan-host:22 (default: closed)
+#   NC_TOKEN_FILE  (none)                exit-only: a file holding an NC admin API token
+#   NC_GATEWAY_NODE 2 / NC_PEER_NODE 3   exit-only: the OPNsense and peer node ids in NC
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
 TESTBED_DIR=${TESTBED_DIR:-$(cd "$HERE/../../.." && pwd)/testbed}
@@ -65,8 +69,21 @@ c_services() { opn 'service nebula_commander status && service nebula_standalone
 c_group() {
 	opn 'g=$(ifconfig -g nebula); echo "$g" | grep -q "^nc-" && echo "$g" | grep -q "^nb-" || { echo "nebula group: $g"; exit 1; }'
 }
-c_pf_route() { opn 'pfctl -sr | grep -q "on nebula inet from any to 192.168.56.0/24"'; }
-c_pf_exit() { opn 'pfctl -sr | grep -q "on nebula inet from any to ! (self)" && pfctl -sn | grep -q "nat on .* from 10.88.0.0/24"'; }
+# The route and exit rules are scoped by source: a pf table per device and route.
+pf_tables_for() {   # tables of the "on nebula" pass rules whose destination matches $1
+	opn "pfctl -sr | grep 'pass in .* on nebula inet from <nc_' | grep -F -- '$1' | sed -n 's/.*from <\\(nc_[0-9a-f]*\\)>.*/\\1/p'"
+}
+table_has() { opn "pfctl -t $1 -T test $2" >/dev/null 2>&1; }
+c_pf_route() {
+	for t in $(pf_tables_for "to 192.168.56.0/24"); do table_has "$t" "$NC_PEER_IP" && return 0; done
+	echo "no route rule whose table holds $NC_PEER_IP"; return 1
+}
+c_pf_exit() {
+	for t in $(pf_tables_for "to ! <nc_not_exit>"); do
+		table_has "$t" "$NC_PEER_IP" && opn 'pfctl -sn | grep -q "nat on .* from 10.88.0.0/24"' && return 0
+	done
+	echo "no exit rule whose table holds $NC_PEER_IP, or no NAT"; return 1
+}
 c_mesh_to_lan() { docker exec nc-e2e-peer-web wget -q -T 8 -O - "http://$LAN_HOST_IP/" | grep -q "nginx"; }
 c_mesh_to_lan_routed() {
 	# lan-host must see the peer's overlay IP (routed, not NAT'd).
@@ -134,6 +151,34 @@ cmd_check() {
 	[ "$FAIL" -eq 0 ]
 }
 
+nc_routes() {   # nc_routes <LAN consumers JSON list> <exit consumers JSON list>
+	curl -sf -X PATCH -H "Authorization: Bearer $(cat "$NC_TOKEN_FILE")" -H 'Content-Type: application/json' \
+	    "$NC_SERVER/api/nodes/${NC_GATEWAY_NODE:-2}" -d "{\"unsafe_routes\": [
+	      {\"route\":\"192.168.56.0/24\",\"source\":\"interface\",\"interface\":\"vtnet1\",\"consumers\":$1,\"consumer_groups\":[]},
+	      {\"route\":\"0.0.0.0/0\",\"source\":\"exit_v4\",\"consumers\":$2,\"consumer_groups\":[]}]}" >/dev/null
+}
+c_no_lan_route_rule() { [ -z "$(pf_tables_for 'to 192.168.56.0/24' | while read t; do table_has "$t" "$NC_PEER_IP" && echo "$t"; done)" ]; }
+c_mesh_to_lan_blocked() { ! docker exec nc-e2e-peer-web wget -q -T 6 -O /dev/null "http://$LAN_HOST_IP/" 2>/dev/null; }
+# A raw HTTP request: 1.1.1.1 redirects to HTTPS, which busybox wget can't follow.
+c_internet_via_exit() { docker exec nc-e2e-peer-web sh -c "printf 'HEAD / HTTP/1.0\\r\\nHost: 1.1.1.1\\r\\n\\r\\n' | nc -w 8 1.1.1.1 80" | grep -q "^HTTP/"; }
+
+cmd_exit_only() {
+	[ -n "${NC_TOKEN_FILE:-}" ] && [ -f "$NC_TOKEN_FILE" ] || die "set NC_TOKEN_FILE to a file holding an NC API token"
+	peer=${NC_PEER_NODE:-3}
+	nc_routes "[]" "[$peer]" || die "could not change the routes in NC"
+	# Nebula's consumer rules change with the peer's and the firewall's next polls.
+	opn 'configctl nebulacommander poll >/dev/null'
+	sleep 75
+	check "exit-only peer: no route rule for it" c_no_lan_route_rule
+	check "exit-only peer: pf exit rule still holds it" c_pf_exit
+	check "exit-only peer -> LAN host is blocked" c_mesh_to_lan_blocked
+	check "exit-only peer -> internet still works" c_internet_via_exit
+	nc_routes "[$peer]" "[$peer]" || echo "run.sh: restoring the routes in NC failed" >&2
+	opn 'configctl nebulacommander poll >/dev/null'
+	echo "$PASS passed, $FAIL failed (routes restored; allow a minute before run.sh check)"
+	[ "$FAIL" -eq 0 ]
+}
+
 cmd_down() {
 	docker rm -f nc-e2e-peer-web nc-e2e-sa-tools >/dev/null 2>&1
 	$COMPOSE stop
@@ -143,5 +188,6 @@ case "${1:-}" in
 	up) cmd_up ;;
 	check) cmd_check ;;
 	down) cmd_down ;;
-	*) echo "usage: $0 up|check|down" >&2; exit 2 ;;
+	exit-only) cmd_exit_only ;;
+	*) echo "usage: $0 up|check|down|exit-only" >&2; exit 2 ;;
 esac
